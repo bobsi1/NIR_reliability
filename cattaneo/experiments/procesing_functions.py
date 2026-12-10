@@ -20,7 +20,12 @@ def IPW(propensity_score, X_model, T):
 def ates(ds):
     true_ate = ds.ite.mean()
 
-    df = ds.x.copy()
+    df = ds.x_onehot()
+    base_columns = [
+        col for col in df.columns
+        if col.endswith('=0')
+    ]
+    df = df.drop(columns=base_columns)
     df['T'] = ds.t
     df['Y'] = ds.y
 
@@ -53,3 +58,19 @@ def calculate_metrics(results_df):
         bias, rmse = errors(results_df, i)
         metrics.append({'method' : i,'bias':bias, 'rmse':rmse})
     return metrics
+
+def OVL(ds, bins=30):
+    treated = ds.t.mean()
+    extreme_ps = ((ds.e < 0.1) | (ds.e > 0.9)).mean()
+    ps_mean = ds.e.mean()
+    ps_std = ds.e.std()
+
+    hist_0, edges_0 = np.histogram(ds.e[ds.t == 0], bins=bins, range=(0, 1), density=True)
+    hist_1, _ = np.histogram(ds.e[ds.t == 1], bins=edges_0, density=True)
+
+    min_dens = np.minimum(hist_0, hist_1)
+    widths = np.diff(edges_0)
+    ovl = (min_dens * widths).sum()
+    corr_e_mu0 = np.corrcoef(ds.e, ds.mu0)[0,1]
+    return {'ovl':ovl, 'treated':treated, 'extreme_ps':extreme_ps, 'ps_mean':ps_mean,
+            'ps_std':ps_std,'corr_e_mu0':corr_e_mu0}

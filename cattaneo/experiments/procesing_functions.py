@@ -6,6 +6,8 @@ from econml.metalearners import TLearner
 from sklearn.linear_model import LinearRegression
 from scipy.stats import wasserstein_distance
 from scipy.stats.contingency import association
+from scipy.special import logit, expit
+from scipy.optimize import brentq
 
 def propensity(X_model, T):
     ps_model = LogisticRegression(C=np.inf, max_iter=1000)
@@ -172,3 +174,12 @@ def wasserstein_distances(ds, numeric_cols, categorical_cols, binary_cols):
         rm_values
     )
     return {'spearmans_dist':spearmans_dist, 'cramer_dist':cramer_dist, 'rm_dist':rm_dist}
+
+def get_propensity(ds_base, cfg_base, confounding):
+    target = ds_base.e.mean()
+    z = (logit(ds_base.e) - logit(cfg_base.treatment.propensity)) / cfg_base.treatment.confounding
+    ps = expit(logit(cfg_base.treatment.propensity) + cfg_base.treatment.confounding * z)
+    def difference(p):
+        ps = expit(logit(p) + confounding * z)
+        return ps.mean() - target
+    return brentq(difference, 0.000001, 0.999999)

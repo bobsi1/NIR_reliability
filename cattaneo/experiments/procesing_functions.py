@@ -21,10 +21,17 @@ def IPW(propensity_score, X_model, T):
     w = pd.Series(w, index=X_model.index)
     return w
 
-def ates(ds):
+def ates(ds, hidden = None):
     true_ate = ds.ite.mean()
-
     df = ds.x_onehot()
+    if hidden is not None:
+        if isinstance(hidden, str):
+            matches = [s for s in df.columns if (s.startswith(f'{hidden}=') or (s==hidden))]
+            df = df.drop(columns=matches)
+        else:
+            for i in hidden:
+                matches = [s for s in df.columns if (s.startswith(f'{i}=') or (s == i))]
+                df = df.drop(columns=matches)
     base_columns = [
         col for col in df.columns
         if col.endswith('=0')
@@ -183,3 +190,19 @@ def get_propensity(ds_base, cfg_base, confounding):
         ps = expit(logit(p) + confounding * z)
         return ps.mean() - target
     return brentq(difference, 0.000001, 0.999999)
+
+def skeleton_metrics(true_edges, new_edges):
+    TP = true_edges & new_edges
+    FP = new_edges - true_edges
+    FN = true_edges - new_edges
+
+    precision = len(TP) / (len(TP) + len(FP))
+    recall = len(TP) / (len(TP) + len(FN))
+    f1 = 2 * precision * recall / (precision + recall)
+    return precision, recall, f1
+
+def edges(graph):
+    edges = []
+    for edge in graph.getEdges():
+        edges.append(tuple(sorted([str(edge.getNode1().getName()),str(edge.getNode2().getName())])))
+    return set(edges)

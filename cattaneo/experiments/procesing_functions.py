@@ -8,6 +8,8 @@ from scipy.stats import wasserstein_distance
 from scipy.stats.contingency import association
 from scipy.special import logit, expit
 from scipy.optimize import brentq
+from plots_parameters import color_for_true, palette, set_plot_style
+import networkx as nx
 
 def propensity(X_model, T):
     ps_model = LogisticRegression(C=np.inf, max_iter=1000)
@@ -21,9 +23,27 @@ def IPW(propensity_score, X_model, T):
     w = pd.Series(w, index=X_model.index)
     return w
 
-def ates(ds, hidden = None):
-    true_ate = ds.ite.mean()
-    df = ds.x_onehot()
+def ates(ds, hidden = None, treatment=None, outcome=None, categorical=None, diagnostics=False):
+    if isinstance(ds, pd.DataFrame):
+        true_ate = np.nan
+        X = ds.drop(columns=[treatment,outcome])
+        if categorical is not None:
+            categorical = [col for col in categorical if col in X.columns]
+        df = pd.get_dummies(X, columns=categorical,prefix_sep='=',drop_first=True,dtype=int)
+        df['T'] = ds[treatment]
+        df['Y'] = ds[outcome]
+
+    else:
+        true_ate = ds.ite.mean()
+        df = ds.x_onehot()
+        base_columns = [
+            col for col in df.columns
+            if col.endswith('=0')
+        ]
+        df = df.drop(columns=base_columns)
+        df['T'] = ds.t
+        df['Y'] = ds.y
+
     if hidden is not None:
         if isinstance(hidden, str):
             matches = [s for s in df.columns if (s.startswith(f'{hidden}=') or (s==hidden))]
@@ -32,13 +52,6 @@ def ates(ds, hidden = None):
             for i in hidden:
                 matches = [s for s in df.columns if (s.startswith(f'{i}=') or (s == i))]
                 df = df.drop(columns=matches)
-    base_columns = [
-        col for col in df.columns
-        if col.endswith('=0')
-    ]
-    df = df.drop(columns=base_columns)
-    df['T'] = ds.t
-    df['Y'] = ds.y
 
     naive_ate = (df.loc[df['T'] == 1]['Y']).mean() - (df.loc[df['T'] == 0]['Y']).mean()
     propensity_scores = propensity(df.drop(columns=['Y', 'T']), df['T'])
@@ -46,14 +59,20 @@ def ates(ds, hidden = None):
     mean_treated_e = np.average(df.loc[df['T']==1, 'Y'], weights=IPW_eps[df['T']==1])
     mean_control_e = np.average(df.loc[df['T']==0, 'Y'], weights=IPW_eps[df['T']==0])
     ATE_IPW_e = mean_treated_e - mean_control_e
-    IPW_tps = IPW(ds.e, df.drop(columns=['Y', 'T']), df['T'])
-    mean_treated_t = np.average(df.loc[df['T']==1, 'Y'], weights=IPW_tps[df['T']==1])
-    mean_control_t = np.average(df.loc[df['T']==0, 'Y'], weights=IPW_tps[df['T']==0])
-    ATE_IPW_t = mean_treated_t - mean_control_t
+    if not isinstance(ds, pd.DataFrame):
+        IPW_tps = IPW(ds.e, df.drop(columns=['Y', 'T']), df['T'])
+        mean_treated_t = np.average(df.loc[df['T']==1, 'Y'], weights=IPW_tps[df['T']==1])
+        mean_control_t = np.average(df.loc[df['T']==0, 'Y'], weights=IPW_tps[df['T']==0])
+        ATE_IPW_t = mean_treated_t - mean_control_t
+    else:
+        ATE_IPW_t = np.nan
     t_l = TLearner(models=LinearRegression())
     t_l.fit(Y=df['Y'], T=df['T'], X=df.drop(columns=['Y', 'T']))
     tl_cate = t_l.effect(df.drop(columns=['Y', 'T']))
     tl_ate = tl_cate.mean()
+    if diagnostics:
+        return {'true_ate': true_ate, 'naive_ate': naive_ate, 'ATE_IPW_e': ATE_IPW_e, 'ATE_IPW_t': ATE_IPW_t,
+                'tl_ate': tl_ate}, propensity_scores, IPW_eps, df
     return {'true_ate' : true_ate, 'naive_ate' : naive_ate, 'ATE_IPW_e' : ATE_IPW_e, 'ATE_IPW_t':ATE_IPW_t, 'tl_ate':tl_ate}
 
 def errors(results_df, method):
@@ -206,3 +225,102 @@ def edges(graph):
     for edge in graph.getEdges():
         edges.append(tuple(sorted([str(edge.getNode1().getName()),str(edge.getNode2().getName())])))
     return set(edges)
+
+def get_edges(graph):
+    directed = set()
+    undirected = set()
+    for edge in graph.getEdges():
+        node1 = str(edge.getNode1().getName())
+        node2 = str(edge.getNode2().getName())
+
+        end1 = str(edge.getEndpoint1())
+        end2 = str(edge.getEndpoint2())
+        if end1 == "ARROW" and end2 == "TAIL":
+            directed.add((node2,node1))
+        elif end2 == "ARROW" and end1 == "TAIL":
+            directed.add((node1,node2))
+        elif end1 == "TAIL" and end2 == "TAIL":
+            undirected.add(tuple(sorted([node1, node2])))
+    return directed, undirected
+
+def group_edges(directed, undirected, true):
+    true_skeleton = {
+    tuple(sorted([u, v])) for u, v in true
+    }
+    correct = true & directed
+    reversed = {
+    (u, v) for u, v in directed
+    if (v, u) in true
+    }
+    unoriented = undirected & true_skeleton
+    false_directed = directed - correct - reversed
+    false_undirected = undirected - true_skeleton
+    skeleton = {
+        tuple(sorted([u, v])) for u, v in directed
+    } | undirected
+    missing = {
+        (u,v) for u, v in true
+        if tuple(sorted([u, v])) not in skeleton
+    }
+    return correct, reversed, unoriented, false_directed, false_undirected, missing
+
+def draw_graph(scm_8_base, G_true, groups, ax, pos):
+    roles = dict(zip(scm_8_base.graph.node_names, scm_8_base.graph.roles_effective))
+    roles['t'] = 'treatment'
+    roles['y'] = 'outcome'
+    role_colors = {
+        'confounder': palette[0],
+        'predictor': palette[1],
+        'noise': palette[2],
+        'treatment': 'orange',
+        'outcome': 'green'
+    }
+
+    nx.draw_networkx_nodes(G_true, pos, node_color=[role_colors[roles[node]] for node in G_true.nodes], ax=ax)
+    nx.draw_networkx_labels(G_true, pos, ax=ax)
+    correct, reversed, unoriented, false_directed, false_undirected, missing = groups
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(correct), edge_color='green', arrows=True, ax=ax)
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(reversed), edge_color='orange', arrows=True, ax=ax)
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(unoriented), edge_color='blue', arrows=False, ax=ax)
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(false_directed), edge_color='red', arrows=True, ax=ax)
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(false_undirected), edge_color='red', arrows=False, ax=ax)
+    nx.draw_networkx_edges(G_true, pos,edgelist=list(missing), edge_color='gray', arrows=True, style='dashed', ax=ax, alpha=0.4)
+
+    ax.set_axis_off()
+
+def weight_characteristics(w, T):
+    w_1 = w[T == 1]
+    w_0 = w[T == 0]
+
+    ess_1 = w_1.sum()**2 / (w_1**2).sum()
+    ess_0 = w_0.sum()**2 / (w_0**2).sum()
+
+    return {'mean' : w.mean(), 'max' : w.max(), 'p99' : w.quantile(0.99),
+            'ESS_1'  : ess_1, 'ESS_0' : ess_0, 'ESS1_ratio' : ess_1 / len(w_1),
+            'ESS0_ratio' : ess_0 / len(w_0)}
+
+def smd(X,T,w=None):
+    x_1 = X[T == 1]
+    x_0 = X[T == 0]
+
+    denominator = np.sqrt((x_1.var() + x_0.var()) / 2)
+    if w is None:
+        return abs(x_1.mean() - x_0.mean()) / denominator
+    else:
+        return abs(np.average(x_1, weights=w[T==1]) - np.average(x_0, weights=w[T==0])) / denominator
+
+def draw_real_graph(G, directed, undirected, ax, pos):
+    roles = {node: 'covariate' for node in G.nodes}
+    roles['mbsmoke'] = 'treatment'
+    roles['bweight'] = 'outcome'
+    role_colors = {
+        'covariate': palette[2],
+        'treatment': 'orange',
+        'outcome': 'green'
+    }
+
+    nx.draw_networkx_nodes(G, pos, node_color=[role_colors[roles[node]] for node in G.nodes], node_size=1500, ax=ax)
+    nx.draw_networkx_labels(G, pos, font_size=9, ax=ax)
+    nx.draw_networkx_edges(G, pos,edgelist=list(directed), edge_color='gray', arrows=True,node_size=1500, ax=ax, arrowstyle='-|>',)
+    nx.draw_networkx_edges(G, pos,edgelist=list(undirected), edge_color=palette[1], arrows=False,node_size=1500, ax=ax)
+    ax.set_axis_off()

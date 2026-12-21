@@ -8,7 +8,10 @@ from scipy.stats import wasserstein_distance
 from scipy.stats.contingency import association
 from scipy.special import logit, expit
 from scipy.optimize import brentq
-from plots_parameters import color_for_true, palette, set_plot_style
+if __package__:
+    from .plots_parameters import color_for_true, palette, set_plot_style
+else:
+    from plots_parameters import color_for_true, palette, set_plot_style
 import networkx as nx
 
 def propensity(X_model, T):

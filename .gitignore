@@ -3,4 +3,5 @@
 __pycache__/
 .ipynb_checkpoints/
 diabetes/
+cattaneo/data/cattaneo2.dta
 .env

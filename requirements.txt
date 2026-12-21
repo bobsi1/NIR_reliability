@@ -1,5 +1,12 @@
-pandas
-numpy
-matplotlib
-seaborn
-scipy
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+scikit-learn==1.9.1
+matplotlib==3.11.2
+seaborn==0.13.2
+networkx==3.7
+econml==0.17.1
+scmgen==0.11.0
+jpype1==1.8.1
+py-tetrad @ git+https://github.com/cmu-phil/py-tetrad@5ac3ad56469466bdc099d53edc0c17ab4cdd412c
+ipykernel==7.4.0

@@ -36,13 +36,17 @@ Treatment is `mbsmoke` (binary maternal smoking) and outcome is
 The experiments were conducted using Python 3.14.0
 and OpenJDK 21 on Windows 11.
 
-Install the required dependencies:
+1. Download `cattaneo2.dta` from the official
+[Stata Press website](https://www.stata-press.com/data/r17/te.html)
+and place it in `cattaneo/data/`.
+
+2. Install the required dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-Run [EDA_cattaneo](cattaneo/EDA_cattaneo.ipynb) 
+3. Run [EDA_cattaneo](cattaneo/EDA_cattaneo.ipynb) 
 and all experiments from 1 to 9 consequentially.
 
 ## Structure
